@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Config is the agent's fully-resolved runtime configuration.
@@ -36,8 +37,15 @@ var UnitName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9@._:-]{0,240}\.service$
 var ContainerName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
 func KnownAction(kind string) bool {
-	return kind == "restart-unit" || kind == "restart-container" || kind == "kill-process" || kind == "apt-upgrade" || kind == "run-maintenance"
+	return kind == "restart-unit" || kind == "restart-container" || kind == "kill-process" || kind == "apt-upgrade" || kind == "run-maintenance" || kind == "remove-containers"
 }
+
+// remove-containers needs no allowlist: a name is accepted only while the container itself
+// qualifies as a leftover (see hostops.Leftover), however the request was made.
+const (
+	LeftoverAfter = 7 * 24 * time.Hour
+	MaxRemovals   = 50
+)
 
 // MaintenanceUnits is the fixed run-maintenance mapping from Otto's task ids to
 // reviewed oneshot units. Nothing else can be started through that kind.

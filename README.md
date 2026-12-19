@@ -194,7 +194,7 @@ received from Otto is never executed. For example:
 
 | Variable | Default / meaning |
 |---|---|
-| `ATLAS_ACTIONS` | empty (off); comma list: `restart-unit,restart-container,kill-process,apt-upgrade,run-maintenance` |
+| `ATLAS_ACTIONS` | empty (off); comma list: `restart-unit,restart-container,kill-process,apt-upgrade,run-maintenance,remove-containers` |
 | `ATLAS_RESTART_UNITS` | empty; exact `.service` names, aliases refused |
 | `ATLAS_RESTART_CONTAINERS` | empty; exact names, only running/restarting containers |
 | `ATLAS_KILL_USERS` | empty; explicit non-root usernames; SIGTERM only |
@@ -203,7 +203,10 @@ received from Otto is never executed. For example:
 | `ATLAS_AUDIT` | `./atlas-audit.log`; append-only JSON lines, fsynced before dispatch |
 
 Kinds with empty allowlists refuse all targets. Apt is restricted to the reviewed
-unit's two fixed commands rather than a target list. `run-maintenance` takes
+unit's two fixed commands rather than a target list. `remove-containers` takes
+`{"names":[…]}` and needs no list: each container must be stopped, must have exited with an error, and
+must have been stopped for at least a week, or nothing is removed. It never forces and never removes
+volumes. `GET /api/actions` returns the enabled kinds. `run-maintenance` takes
 `{"task":"backup-unlock"}` or `{"task":"backup-cache-dir"}` only, mapped by Atlas to
 `otto-maint-backup-unlock.service` / `otto-maint-backup-cache-dir.service` (command
 `systemctl start <unit>`). Atlas refuses (422, nothing executed) unless that exact unit is

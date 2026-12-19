@@ -39,6 +39,7 @@ func (s *server) handler() http.Handler {
 
 	// Everything under /api requires the token.
 	mux.Handle("POST /api/actions", s.auth(http.HandlerFunc(s.postAction)))
+	mux.Handle("GET /api/actions", s.auth(http.HandlerFunc(s.getActions)))
 	mux.Handle("GET /api/vitals", s.auth(http.HandlerFunc(s.getVitals)))
 	mux.Handle("GET /api/units", s.auth(http.HandlerFunc(s.getUnits)))
 	mux.Handle("GET /api/containers", s.auth(http.HandlerFunc(s.getContainers)))
