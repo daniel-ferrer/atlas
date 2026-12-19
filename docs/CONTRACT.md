@@ -26,6 +26,7 @@ Authenticated with the Bearer token; no redirects. Body:
 | --- | --- | --- |
 | `restart-unit` | `{unit: "nginx.service"}` | `systemctl restart nginx.service` |
 | `restart-container` | `{name: "demo"}` | `docker restart demo` |
+| `remove-containers` | `{names: ["old_a", "old_b"]}` (1–50) | `docker rm old_a old_b` |
 | `kill-process` | `{pid: 12345, user: "<service-user>", command: "/usr/bin/sleep 100", startedAt: 1792195200000}` | `kill -TERM 12345` |
 | `run-maintenance` | `{task: "backup-unlock"}` or `{task: "backup-cache-dir"}` | `systemctl start otto-maint-backup-unlock.service` or `systemctl start otto-maint-backup-cache-dir.service` |
 | `apt-upgrade` | `{}` | `env DEBIAN_FRONTEND=noninteractive apt-get update && env DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade` |
@@ -33,6 +34,13 @@ Authenticated with the Bearer token; no redirects. Body:
 `startedAt` is Unix milliseconds, estimated from uptime. Each displayed command corresponds to
 an argv that runs without a shell; the explicit `env` prefix is deliberate. For apt, the second
 argv runs only after the first exits zero (`&&` is a display separator).
+
+`remove-containers` is all or nothing before it starts: Atlas inspects every container and refuses
+with 422 unless each is stopped, exited with an error and has been stopped for at least a week. It
+removes by container id, without force and without volumes. If Docker refuses one partway, the rest
+are still removed and the result is `ok: false` with a line for each.
+
+`GET /api/actions` returns `{kinds: [...]}`, the enabled kinds, so a client can hide the others.
 
 Atlas must:
 

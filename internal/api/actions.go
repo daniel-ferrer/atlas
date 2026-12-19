@@ -51,6 +51,15 @@ func (s *server) refuse(w http.ResponseWriter, a actionRequest, status int, reas
 	}
 	writeJSON(w, status, map[string]string{"id": a.ID, "error": reason})
 }
+
+// getActions says which kinds this agent would accept, so a client need not offer the rest.
+func (s *server) getActions(w http.ResponseWriter, _ *http.Request) {
+	kinds := s.cfg.Actions
+	if s.cfg.Token == "" || kinds == nil {
+		kinds = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string][]string{"kinds": kinds})
+}
 func (s *server) postAction(w http.ResponseWriter, r *http.Request) {
 	if len(s.cfg.Actions) == 0 {
 		writeJSON(w, 404, map[string]string{"error": "host control actions are disabled"})
@@ -97,6 +106,7 @@ func (s *server) postAction(w http.ResponseWriter, r *http.Request) {
 	}
 	if (a.Kind == "restart-unit" && (!slices.Contains(s.cfg.RestartUnits, a.unit) || config.ProtectedUnit(a.unit, s.cfg.AptUnit))) ||
 		(a.Kind == "restart-container" && (!slices.Contains(s.cfg.RestartContainers, a.name) || a.name == "atlas")) ||
+		(a.Kind == "remove-containers" && slices.Contains(a.names, "atlas")) ||
 		(a.Kind == "kill-process" && (!slices.Contains(s.cfg.KillUsers, a.user) || a.user == "root" || a.user == "0")) {
 		s.refuse(w, a, 422, "target is protected or not allowlisted")
 		return
@@ -245,6 +255,24 @@ func (s *server) prepare(ctx context.Context, a actionRequest) (*preparedAction,
 		return &preparedAction{
 			run:  func(ctx context.Context) hostops.Result { return s.ops.RestartContainer(ctx, c.ID) },
 			argv: [][]string{{"docker", "restart", c.ID}},
+		}, 0, ""
+	case "remove-containers":
+		// Every one must qualify before any is touched. Ids, not names, go to Docker, so a
+		// container recreated under the same name in the meantime is never the one removed.
+		ids, targets := []string{"docker", "rm"}, make([]hostops.Container, 0, len(a.names))
+		for _, name := range a.names {
+			c, err := s.ops.InspectContainer(ctx, name)
+			if err != nil || c.ID == "" || c.Name != name {
+				return refuse(422, name+" no longer exists or cannot be inspected — nothing removed")
+			}
+			if reason := hostops.Leftover(c, time.Now()); reason != "" {
+				return refuse(422, name+" "+reason+" — nothing removed")
+			}
+			ids, targets = append(ids, c.ID), append(targets, c)
+		}
+		return &preparedAction{
+			run:  func(ctx context.Context) hostops.Result { return s.ops.RemoveContainers(ctx, targets) },
+			argv: [][]string{ids},
 		}, 0, ""
 	case "kill-process":
 		p, err := s.ops.OpenProcess(ctx, a.pid)

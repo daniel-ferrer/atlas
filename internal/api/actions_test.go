@@ -54,12 +54,17 @@ type fakeOps struct {
 	result    hostops.Result
 	calls     atomic.Int32
 	target    string
+	removed   []string
+	many      map[string]hostops.Container
 	run       func(context.Context) hostops.Result
 }
 
 func (f *fakeOps) SelfUnits() ([]string, error)                              { return f.own, f.selfErr }
 func (f *fakeOps) ResolveUnit(context.Context, string) (hostops.Unit, error) { return f.unit, f.err }
-func (f *fakeOps) InspectContainer(context.Context, string) (hostops.Container, error) {
+func (f *fakeOps) InspectContainer(_ context.Context, name string) (hostops.Container, error) {
+	if c, ok := f.many[name]; ok {
+		return c, f.err
+	}
 	return f.container, f.err
 }
 func (f *fakeOps) OpenProcess(context.Context, int32) (hostops.Process, error) {
@@ -91,13 +96,19 @@ func (f *fakeOps) RestartUnit(ctx context.Context, target string) hostops.Result
 func (f *fakeOps) RestartContainer(ctx context.Context, target string) hostops.Result {
 	return f.execute(ctx, target)
 }
+func (f *fakeOps) RemoveContainers(ctx context.Context, targets []hostops.Container) hostops.Result {
+	for _, c := range targets {
+		f.removed = append(f.removed, c.ID)
+	}
+	return f.execute(ctx, "")
+}
 func (f *fakeOps) RunApt(ctx context.Context, target string) hostops.Result {
 	return f.execute(ctx, target)
 }
 func fixture(t *testing.T) (*server, *fakeOps) {
 	t.Helper()
 	dir := t.TempDir()
-	cfg := config.Config{Token: "secret-token", AuditPath: filepath.Join(dir, "audit.log"), ActionDir: filepath.Join(dir, "actions"), AptUnit: "atlas-apt-upgrade.service", Actions: []string{"restart-unit", "restart-container", "kill-process", "apt-upgrade", "run-maintenance"}, RestartUnits: []string{"demo.service"}, RestartContainers: []string{"my_app"}, KillUsers: []string{"demo"}}
+	cfg := config.Config{Token: "secret-token", AuditPath: filepath.Join(dir, "audit.log"), ActionDir: filepath.Join(dir, "actions"), AptUnit: "atlas-apt-upgrade.service", Actions: []string{"restart-unit", "restart-container", "kill-process", "apt-upgrade", "run-maintenance", "remove-containers"}, RestartUnits: []string{"demo.service"}, RestartContainers: []string{"my_app"}, KillUsers: []string{"demo"}}
 	f := &fakeOps{unit: hostops.Unit{ID: "demo.service", Names: []string{"demo.service"}, LoadState: "loaded"}, container: hostops.Container{ID: "stable-id", Name: "my_app", State: "running"}, result: hostops.Result{OK: true, ExitCode: hostops.Exit(0)}, process: &fakeProcess{identity: hostops.Identity{PID: 12345, User: "demo", Command: "sleep 100", CreatedMS: 100000, UIDs: []uint32{1000}}}, apt: map[string]string{"Id": "atlas-apt-upgrade.service", "LoadState": "loaded", "ActiveState": "inactive", "Type": "oneshot", "User": "root", "RemainAfterExit": "no", "Environment": "DEBIAN_FRONTEND=noninteractive", "ExecStart": "{ path=/usr/bin/apt-get ; argv[]=/usr/bin/apt-get update ; ignore_errors=no }\n{ path=/usr/bin/apt-get ; argv[]=/usr/bin/apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade ; ignore_errors=no }"}}
 	f.maint = map[string]string{"Id": "otto-maint-backup-unlock.service", "Names": "otto-maint-backup-unlock.service", "LoadState": "loaded", "ActiveState": "inactive", "Type": "oneshot"}
 	return newServer(cfg, f), f
@@ -117,6 +128,9 @@ func body(kind string) string {
 	case "apt-upgrade":
 		target = `{}`
 		command = "env DEBIAN_FRONTEND=noninteractive apt-get update && env DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade"
+	case "remove-containers":
+		target = `{"names":["old_a","old_b"]}`
+		command = "docker rm old_a old_b"
 	case "run-maintenance":
 		target = `{"task":"backup-unlock"}`
 		command = "systemctl start otto-maint-backup-unlock.service"
@@ -185,7 +199,7 @@ func TestMalformedActionsNeverExecute(t *testing.T) {
 	}
 }
 func TestCanonicalCommandsMatchOtto(t *testing.T) {
-	for _, kind := range []string{"restart-unit", "restart-container", "kill-process", "apt-upgrade", "run-maintenance"} {
+	for _, kind := range []string{"restart-unit", "restart-container", "kill-process", "apt-upgrade", "run-maintenance", "remove-containers"} {
 		a, err := parseAction([]byte(body(kind)))
 		if err != nil || a.canonical() != a.Command {
 			t.Fatal(kind, a.canonical(), err)

@@ -20,13 +20,19 @@ import (
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/client"
 	"github.com/docker/docker/errdefs"
+
+	"github.com/daniel-ferrer/atlas/internal/config"
 )
 
 type Unit struct {
 	ID, LoadState string
 	Names         []string
 }
-type Container struct{ ID, Name, State string }
+type Container struct {
+	ID, Name, State string
+	ExitCode        int
+	FinishedAt      time.Time
+}
 type Identity struct {
 	PID              int32
 	User, Command    string
@@ -51,6 +57,7 @@ type Ops interface {
 	RestartUnit(context.Context, string) Result
 	InspectContainer(context.Context, string) (Container, error)
 	RestartContainer(context.Context, string) Result
+	RemoveContainers(context.Context, []Container) Result
 	OpenProcess(context.Context, int32) (Process, error)
 	AptUnitInfo(context.Context, string) (map[string]string, error)
 	RunApt(context.Context, string) Result
@@ -173,7 +180,58 @@ func (Real) InspectContainer(ctx context.Context, name string) (Container, error
 	if info.ContainerJSONBase == nil || info.State == nil {
 		return Container{}, errors.New("container identity unavailable")
 	}
-	return Container{ID: info.ID, Name: strings.TrimPrefix(info.Name, "/"), State: info.State.Status}, nil
+	// Unparsable reads as the zero time, which Leftover refuses.
+	finished, _ := time.Parse(time.RFC3339Nano, info.State.FinishedAt)
+	return Container{ID: info.ID, Name: strings.TrimPrefix(info.Name, "/"), State: info.State.Status, ExitCode: info.State.ExitCode, FinishedAt: finished}, nil
+}
+
+// Leftover says why a container must not be removed, or "" when it is clutter: stopped with
+// an error, and stopped for at least config.LeftoverAfter. One stopped cleanly was stopped on
+// purpose and may be wanted again.
+func Leftover(c Container, now time.Time) string {
+	switch {
+	case c.State != "exited" && c.State != "dead":
+		return "is not stopped"
+	case c.ExitCode == 0:
+		return "was stopped on purpose"
+	case c.FinishedAt.Year() < 2000 || now.Sub(c.FinishedAt) < config.LeftoverAfter:
+		return "stopped less than a week ago"
+	}
+	return ""
+}
+
+// RemoveContainers never forces, so Docker itself refuses one that has started again, and it
+// never removes volumes. It stops at the first uncertain answer.
+func (Real) RemoveContainers(ctx context.Context, targets []Container) Result {
+	c, err := dockerClient()
+	if err != nil {
+		return Result{Output: err.Error()}
+	}
+	defer c.Close()
+	return removeEach(ctx, targets, func(ctx context.Context, id string) error {
+		return c.ContainerRemove(ctx, id, container.RemoveOptions{})
+	})
+}
+func removeEach(ctx context.Context, targets []Container, remove func(context.Context, string) error) Result {
+	var lines []string
+	failed := false
+	for _, t := range targets {
+		err := remove(ctx, t.ID)
+		switch {
+		case err == nil:
+			lines = append(lines, "Removed "+t.Name)
+		case ctx.Err() == nil && (errdefs.IsNotFound(err) || errdefs.IsConflict(err) || errdefs.IsInvalidParameter(err) || errdefs.IsForbidden(err) || errdefs.IsUnauthorized(err)):
+			failed = true
+			lines = append(lines, "Not removed: "+t.Name+": "+err.Error())
+		default:
+			lines = append(lines, "Uncertain: "+t.Name+": "+err.Error())
+			return Result{Unknown: true, Output: strings.Join(lines, "\n")}
+		}
+	}
+	if failed {
+		return Result{ExitCode: Exit(1), Output: strings.Join(lines, "\n")}
+	}
+	return Result{OK: true, ExitCode: Exit(0), Output: strings.Join(lines, "\n")}
 }
 func (Real) RestartContainer(ctx context.Context, id string) Result {
 	c, err := dockerClient()

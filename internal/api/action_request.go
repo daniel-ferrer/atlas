@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -21,6 +22,7 @@ type actionRequest struct {
 	Target                           map[string]json.RawMessage `json:"target"`
 	Command                          string                     `json:"command"`
 	unit, name, user, processCommand string
+	names                            []string
 	pid                              int32
 	startedAt                        int64
 }
@@ -129,6 +131,18 @@ func parseAction(raw []byte) (a actionRequest, err error) {
 		if err != nil || !config.ContainerName.MatchString(a.name) {
 			return a, errors.New("invalid container name")
 		}
+	case "remove-containers":
+		if !exactKeys(a.Target, "names") {
+			return a, errors.New("expected names target")
+		}
+		if json.Unmarshal(a.Target["names"], &a.names) != nil || len(a.names) == 0 || len(a.names) > config.MaxRemovals {
+			return a, fmt.Errorf("names must list 1 to %d containers", config.MaxRemovals)
+		}
+		for i, name := range a.names {
+			if !config.ContainerName.MatchString(name) || slices.Contains(a.names[:i], name) {
+				return a, errors.New("invalid or repeated container name")
+			}
+		}
 	case "kill-process":
 		if !exactKeys(a.Target, "pid", "user", "command", "startedAt") {
 			return a, errors.New("expected complete process identity")
@@ -176,6 +190,8 @@ func (a actionRequest) canonical() string {
 		commands = [][]string{{"systemctl", "restart", a.unit}}
 	case "restart-container":
 		commands = [][]string{{"docker", "restart", a.name}}
+	case "remove-containers":
+		commands = [][]string{append([]string{"docker", "rm"}, a.names...)}
 	case "kill-process":
 		commands = [][]string{{"kill", "-TERM", strconv.Itoa(int(a.pid))}}
 	case "apt-upgrade":
