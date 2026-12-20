@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/daniel-ferrer/atlas/internal/api"
+	"github.com/daniel-ferrer/atlas/internal/collect"
 	"github.com/daniel-ferrer/atlas/internal/config"
 )
 
@@ -20,6 +21,9 @@ func main() {
 		log.Fatal(err)
 	}
 	srv := api.NewHTTPServer(cfg, api.New(cfg))
+	watch, stopWatch := context.WithCancel(context.Background())
+	defer stopWatch()
+	go collect.WatchCPU(watch)
 	shutdownDone := make(chan struct{})
 	stopped := make(chan os.Signal, 1)
 	signal.Notify(stopped, os.Interrupt, syscall.SIGTERM)

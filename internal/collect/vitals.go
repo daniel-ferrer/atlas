@@ -5,7 +5,6 @@ package collect
 
 import (
 	"context"
-	"time"
 
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/disk"
@@ -62,8 +61,8 @@ type NetInfo struct {
 	BytesSent uint64 `json:"bytesSent"`
 }
 
-// Vitals samples the current host state. CPU is measured over a short window so a single
-// call returns a real utilisation figure rather than zero.
+// Vitals samples the current host state. Processor use is the average of the last ten seconds
+// from WatchCPU, so it does not include the work of answering.
 func Vitals(ctx context.Context) (VitalsResult, error) {
 	var out VitalsResult
 
@@ -76,8 +75,8 @@ func Vitals(ctx context.Context) (VitalsResult, error) {
 		}
 	}
 
-	if pcts, err := cpu.PercentWithContext(ctx, 150*time.Millisecond, false); err == nil && len(pcts) > 0 {
-		out.CPU.UsedPercent = pcts[0]
+	if pct, ok := cpuPercent(ctx); ok {
+		out.CPU.UsedPercent = pct
 	}
 	if n, err := cpu.CountsWithContext(ctx, true); err == nil {
 		out.CPU.Cores = n

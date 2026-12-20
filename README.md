@@ -142,7 +142,7 @@ Running in production on my home server. Done so far:
 |---|---|---|
 | `GET /healthz` | none | `{"status":"ok"}` |
 | `POST /api/actions` | bearer | gated action result `{id, ok, exitCode, output}`; disabled by default |
-| `GET /api/vitals` | bearer | host, cpu, memory, disks, net |
+| `GET /api/vitals` | bearer | host, cpu (average of the last 10 seconds), memory, disks, net |
 | `GET /api/units` | bearer | `units[]`: name, description, active/sub states, since, memory |
 | `GET /api/containers` | bearer | `containers[]`: identity/state, CPU, memory, ports, uptime, restart/exit data |
 | `GET /api/journal?unit=&priority=&lines=` | bearer | recent `lines[]` `{ts, unit, priority, message}` (default 200, maximum 1000; with `unit`, maximum 300 lines and 64 KiB of messages) |
